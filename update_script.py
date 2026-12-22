@@ -1,145 +1,208 @@
 import json
 import re
 from datetime import datetime
+from pathlib import Path
 import cloudscraper
 from bs4 import BeautifulSoup
 
+FILE_JSON = Path("estrazioni.json")
+
 RUOTE_MAP = {
-    "BARI": "Bari", "CAGLIARI": "Cagliari", "FIRENZE": "Firenze", 
-    "GENOVA": "Genova", "MILANO": "Milano", "NAPOLI": "Napoli", 
-    "PALERMO": "Palermo", "ROMA": "Roma", "TORINO": "Torino", 
-    "VENEZIA": "Venezia", "NAZIONALE": "Nazionale"
+    "BARI": "Bari",
+    "CAGLIARI": "Cagliari",
+    "FIRENZE": "Firenze",
+    "GENOVA": "Genova",
+    "MILANO": "Milano",
+    "NAPOLI": "Napoli",
+    "PALERMO": "Palermo",
+    "ROMA": "Roma",
+    "TORINO": "Torino",
+    "VENEZIA": "Venezia",
+    "NAZIONALE": "Nazionale",
 }
 
-def scarica_da_estrazionedellotto():
-    url = "https://www.estrazionedellotto.it/"
-    
-    scraper = cloudscraper.create_scraper(
-        browser={
-            'browser': 'chrome',
-            'platform': 'windows',
-            'desktop': True
-        }
+MESI = {
+    "gennaio": "01",
+    "febbraio": "02",
+    "marzo": "03",
+    "aprile": "04",
+    "maggio": "05",
+    "giugno": "06",
+    "luglio": "07",
+    "agosto": "08",
+    "settembre": "09",
+    "ottobre": "10",
+    "novembre": "11",
+    "dicembre": "12",
+}
+
+
+def _estrai_data(soup: BeautifulSoup) -> str | None:
+    draw_title = soup.find("p", class_="drawTitle")
+    if draw_title:
+        testo_titolo = draw_title.get_text(" ", strip=True)
+        print(f"Debug drawTitle: {testo_titolo}")
+        match = re.search(
+            r"(\d{1,2}\s+[a-zA-Zàèéìòù]+\s+\d{4})",
+            testo_titolo,
+            flags=re.IGNORECASE,
+        )
+        if match:
+            parti = match.group(1).lower().split()
+            giorno = parti[0].zfill(2)
+            mese = MESI.get(parti[1])
+            anno = parti[2]
+            if mese:
+                return f"{giorno}/{mese}/{anno}"
+
+    # Fallback mirato su testo vicino a "estrazione" (evita date a caso nel footer)
+    testo_pagina = soup.get_text(" ", strip=True)
+    match_contesto = re.search(
+        r"estrazion[ei][^\d]{0,30}(\d{2}/\d{2}/\d{4})",
+        testo_pagina,
+        flags=re.IGNORECASE,
     )
-    
+    if match_contesto:
+        return match_contesto.group(1)
+
+    return None
+
+
+def _estrai_ruote(soup: BeautifulSoup) -> list[dict]:
+    ruote_list = []
+    viste = set()
+
+    for ul in soup.find_all("ul", class_="ballRow"):
+        # Prende solo i <li> diretti per evitare duplicati da <span> annidati
+        lis = ul.find_all("li", recursive=False)
+        elementi = [li.get_text(" ", strip=True) for li in lis if li.get_text(strip=True)]
+
+        if len(elementi) < 6:
+            continue
+
+        nome_r = elementi[0].upper()
+        # Estrae i numeri a 1-2 cifre mantenendo l'ordine e rimuovendo eventuali doppioni immediati
+        numeri = []
+        for elem in elementi[1:]:
+            for token in re.findall(r"\b\d{1,2}\b", elem):
+                val = str(int(token))
+                if val not in numeri:
+                    numeri.append(val)
+                if len(numeri) == 5:
+                    break
+            if len(numeri) == 5:
+                break
+
+        if len(numeri) < 5:
+            continue
+
+        for chiave, nome_pulito in RUOTE_MAP.items():
+            if chiave in nome_r and nome_pulito not in viste:
+                viste.add(nome_pulito)
+                ruote_list.append(
+                    {
+                        "Ruota": nome_pulito,
+                        "N1": numeri[0],
+                        "N2": numeri[1],
+                        "N3": numeri[2],
+                        "N4": numeri[3],
+                        "N5": numeri[4],
+                    }
+                )
+                break
+
+    return ruote_list
+
+
+def scarica_da_estrazionedellotto() -> dict | None:
+    url = "https://www.estrazionedellotto.it/"
+    scraper = cloudscraper.create_scraper(
+        browser={"browser": "chrome", "platform": "windows", "desktop": True}
+    )
+
     try:
-        response = scraper.get(url, timeout=15)
+        response = scraper.get(url, timeout=20)
         if response.status_code != 200:
             print(f"Errore HTTP: {response.status_code}")
+            print(response.text[:300])
             return None
-            
-        soup = BeautifulSoup(response.text, "html.parser")
-        
-        # 1. Estrazione della Data dal <p class="drawTitle"><strong>
-        draw_title = soup.find("p", class_="drawTitle")
-        data_estrazione = None
-        
-        if draw_title:
-            strong_tag = draw_title.find("strong")
-            if strong_tag:
-                txt_data = strong_tag.get_text()
-                # Cerca la data o la converte dal formato "Venerdì 7 agosto 2026"
-                match = re.search(r"(\d{1,2}\s+[a-zA-Zàèéìòù]+\s+\d{4})", txt_data)
-                if match:
-                    # Mappatura mesi in italiano
-                    mesi = {
-                        "gennaio": "01", "febbraio": "02", "marzo": "03", "aprile": "04",
-                        "maggio": "05", "giugno": "06", "luglio": "07", "agosto": "08",
-                        "settembre": "09", "ottobre": "10", "novembre": "11", "dicembre": "12"
-                    }
-                    parti = match.group(1).lower().split()
-                    giorno = parti[0].zfill(2)
-                    mese = mesi.get(parti[1], "01")
-                    anno = parti[2]
-                    data_estrazione = f"{giorno}/{mese}/{anno}"
 
-        # Backup se la conversione testo non trova la data in formato esteso
-        if not data_estrazione:
-            match_numeric = re.search(r"(\d{2}/\d{2}/\d{4})", soup.get_text())
-            if match_numeric:
-                data_estrazione = match_numeric.group(1)
+        soup = BeautifulSoup(response.text, "html.parser")
+        data_estrazione = _estrai_data(soup)
 
         if not data_estrazione:
             print("Data dell'estrazione non trovata nell'HTML.")
+            print("Anteprima HTML:", response.text[:300])
             return None
 
-        # 2. Estrazione delle ruote da <ul class="ballRow">
-        ruote_list = []
-        ball_rows = soup.find_all("ul", class_="ballRow")
-        
-        for ul in ball_rows:
-            elementi = [li.get_text().strip() for li in ul.find_all(["li", "span"])]
-            
-            # Pulisce gli elementi vuoti
-            elementi = [e for e in elementi if e]
-            
-            if len(elementi) >= 6:
-                nome_r = elementi[0].upper()
-                # Estrae i 5 numeri
-                numeri = [e for e in elementi[1:] if e.isdigit()]
-                
-                for chiave in RUOTE_MAP:
-                    if chiave in nome_r and len(numeri) >= 5:
-                        ruote_list.append({
-                            "Ruota": RUOTE_MAP[chiave],
-                            "N1": numeri[0],
-                            "N2": numeri[1],
-                            "N3": numeri[2],
-                            "N4": numeri[3],
-                            "N5": numeri[4]
-                        })
-                        break
-
+        ruote_list = _estrai_ruote(soup)
         if len(ruote_list) >= 10:
-            print(f"Estratti recuperati con successo per la data {data_estrazione}")
+            print(f"Estratti recuperati per la data {data_estrazione} ({len(ruote_list)} ruote).")
             return {"Data": data_estrazione, "Ruote": ruote_list}
-        else:
-            print(f"Trovate solo {len(ruote_list)} ruote su 11.")
 
-    except Exception as e:
-        print(f"Errore durante lo scraping: {e}")
-        
-    return None
+        print(f"Trovate solo {len(ruote_list)} ruote su 11.")
+        return None
 
-def aggiorna_json():
-    nuova_estrazione = scarica_da_estrazionedellotto()
-    
-    if not nuova_estrazione:
-        print("CRITICO: Impossibile scaricare i dati dal sito.")
-        return
+    except Exception as exc:
+        print(f"Errore durante lo scraping: {exc}")
+        return None
+
+
+def carica_archivio(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
 
     try:
-        with open("estrazioni.json", "r", encoding="utf-8") as f:
-            archivio = json.load(f)
-    except Exception:
-        archivio = []
+        with path.open("r", encoding="utf-8") as f:
+            dati = json.load(f)
+        if isinstance(dati, list):
+            return dati
+        print("ATTENZIONE: estrazioni.json non contiene una lista. Backup non sovrascritto.")
+        raise ValueError("Formato JSON non valido")
+    except Exception as exc:
+        print(f"ERRORE lettura {path}: {exc}")
+        raise
+
+
+def aggiorna_json() -> None:
+    nuova_estrazione = scarica_da_estrazionedellotto()
+    if not nuova_estrazione:
+        print("CRITICO: Impossibile scaricare i dati dal sito.")
+        raise SystemExit(1)
+
+    archivio = carica_archivio(FILE_JSON)
+
+    date_esistenti = {item.get("Data") for item in archivio if isinstance(item, dict)}
+    if nuova_estrazione["Data"] in date_esistenti:
+        print(f"Archivio già aggiornato all'estrazione del {nuova_estrazione['Data']}.")
+        return
+
+    dt_nuova = datetime.strptime(nuova_estrazione["Data"], "%d/%m/%Y")
 
     if archivio:
-        ultima_data_salvata = archivio[-1]["Data"]
-        if nuova_estrazione["Data"] == ultima_data_salvata:
-            print(f"Archivio già aggiornato all'ultima estrazione del {nuova_estrazione['Data']}.")
-            return
+        ultimo = archivio[-1]
+        dt_ultimo = datetime.strptime(ultimo["Data"], "%d/%m/%Y")
+        ultimo_numero = int(ultimo.get("Numero", 0))
+        numero_estrazione = 1 if dt_nuova.year != dt_ultimo.year else ultimo_numero + 1
     else:
-        ultima_data_salvata = ""
-
-    # Calcolo del numero di estrazione progressivo annuo
-    anno_nuovo = datetime.strptime(nuova_estrazione["Data"], "%d/%m/%Y").year
-    anno_ultimo = datetime.strptime(ultima_data_salvata, "%d/%m/%Y").year if ultima_data_salvata else 0
-
-    numero_estrazione = 1 if anno_nuovo != anno_ultimo else archivio[-1]["Numero"] + 1
+        numero_estrazione = 1
 
     estrazione_finale = {
         "Data": nuova_estrazione["Data"],
         "Numero": numero_estrazione,
-        "Ruote": nuova_estrazione["Ruote"]
+        "Ruote": nuova_estrazione["Ruote"],
     }
 
     archivio.append(estrazione_finale)
 
-    with open("estrazioni.json", "w", encoding="utf-8") as f:
+    # Scrittura atomica tramite file temporaneo per evitare JSON troncati
+    tmp_path = FILE_JSON.with_suffix(".json.tmp")
+    with tmp_path.open("w", encoding="utf-8") as f:
         json.dump(archivio, f, indent=2, ensure_ascii=False)
+    tmp_path.replace(FILE_JSON)
 
     print(f"COMPLETATO: Aggiunta estrazione del {nuova_estrazione['Data']} (N. {numero_estrazione})")
+
 
 if __name__ == "__main__":
     aggiorna_json()
