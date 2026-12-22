@@ -2,7 +2,7 @@ name: Aggiornamento Automatico Estrazioni
 
 on:
   schedule:
-    - cron: '03 18 * * *'
+    - cron: '30 19 * * *' # 20:30 CET / 21:30 CEST (adatta all'orario reale di pubblicazione)
   workflow_dispatch:
 
 permissions:
