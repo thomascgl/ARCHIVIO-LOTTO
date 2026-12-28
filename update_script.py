@@ -115,7 +115,7 @@ def _estrai_ruote(soup: BeautifulSoup) -> list[dict]:
 
 
 def scarica_da_estrazionedellotto() -> dict | None:
-    url = "https://www.agipronews.it/lotto/"
+    url = "https://www.estrazionedellotto.it/"
     scraper = cloudscraper.create_scraper(
         browser={"browser": "chrome", "platform": "windows", "desktop": True}
     )
