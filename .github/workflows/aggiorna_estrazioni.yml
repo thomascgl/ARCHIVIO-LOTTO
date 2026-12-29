@@ -2,7 +2,7 @@ name: Aggiornamento Automatico Estrazioni
 
 on:
   schedule:
-    - cron: '30 19 * * *' # 20:30 CET / 21:30 CEST (adatta all'orario reale di pubblicazione)
+    - cron: '30 19 * * *' # 20:30 CET / 21:30 CEST
   workflow_dispatch:
 
 permissions:
@@ -29,6 +29,9 @@ jobs:
           else
             pip install requests
           fi
+
+      - name: Test connessione al sito
+        run: curl -I -m 15 -A "Mozilla/5.0" https://www.estrazionedellotto.it/ || true
 
       - name: Esegui lo script Python
         run: python update_script.py
